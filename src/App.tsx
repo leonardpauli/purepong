@@ -4,6 +4,11 @@ import Visualizer from './components/Visualizer'
 import { VMState, InputState, DEFAULT_LAYOUT } from './brainfuck/types'
 import { createVM, step, run, updateInput, resetVM } from './brainfuck/interpreter'
 
+interface SelectionRange {
+  start: number
+  end: number
+}
+
 const INITIAL_CODE = `[ PurePong - Brainfuck Simulator ]
 [ Move cursor over the visualization area ]
 [ Mouse position is mapped to input memory ]
@@ -23,8 +28,10 @@ export default function App() {
   })
   const [speed, setSpeed] = useState(100) // Steps per frame
   const [isRunning, setIsRunning] = useState(false)
+  const [editorSelections, setEditorSelections] = useState<SelectionRange[]>([])
   const animationRef = useRef<number | undefined>(undefined)
   const containerRef = useRef<HTMLDivElement>(null)
+  const screenRef = useRef<HTMLDivElement>(null)
 
   // Handle code changes
   const handleCodeChange = useCallback((newCode: string) => {
@@ -88,16 +95,32 @@ export default function App() {
     }
   }, [isRunning, speed, input])
 
-  // Mouse tracking
+  // Mouse tracking - relative to screen region with 0,0 at top-left
+  // Screen is 64x64 pixels, so we map mouse position to those coordinates
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
-      if (!containerRef.current) return
-      const rect = containerRef.current.getBoundingClientRect()
-      setInput(prev => ({
-        ...prev,
-        mouseX: (e.clientX - rect.left) / rect.width,
-        mouseY: (e.clientY - rect.top) / rect.height,
-      }))
+      // If we have a screen ref, use it for coordinate mapping
+      if (screenRef.current) {
+        const rect = screenRef.current.getBoundingClientRect()
+        // Map mouse position relative to screen region
+        // 0,0 is top-left of screen, coordinates range 0-63 for each pixel
+        const relX = (e.clientX - rect.left) / rect.width
+        const relY = (e.clientY - rect.top) / rect.height
+        // Clamp to 0-1 range (allows negative/over values to be clamped)
+        setInput(prev => ({
+          ...prev,
+          mouseX: Math.max(0, Math.min(1, relX)),
+          mouseY: Math.max(0, Math.min(1, relY)),
+        }))
+      } else if (containerRef.current) {
+        // Fallback to container-based tracking
+        const rect = containerRef.current.getBoundingClientRect()
+        setInput(prev => ({
+          ...prev,
+          mouseX: (e.clientX - rect.left) / rect.width,
+          mouseY: (e.clientY - rect.top) / rect.height,
+        }))
+      }
     }
 
     const handleMouseDown = () => {
@@ -266,16 +289,21 @@ export default function App() {
             onChange={handleCodeChange}
             instructionPointer={vm.instructionPointer}
             running={isRunning}
+            onSelectionChange={setEditorSelections}
+            moveCursorOnStep={true}
           />
         </div>
 
         {/* Right panel - Visualizer */}
-        <div style={{
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-        }}>
-          <Visualizer vm={vm} layout={DEFAULT_LAYOUT} />
+        <div
+          ref={screenRef}
+          style={{
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <Visualizer vm={vm} layout={DEFAULT_LAYOUT} editorSelections={editorSelections} />
         </div>
       </div>
 
@@ -293,7 +321,8 @@ export default function App() {
         <span>Output: {vm.output.slice(-50) || '(none)'}</span>
         <span>Status: {vm.halted ? 'Halted' : isRunning ? 'Running' : 'Paused'}</span>
         <span>
-          Mouse: ({Math.floor(input.mouseX * 255)}, {Math.floor(input.mouseY * 255)})
+          Mouse: ({Math.floor(input.mouseX * 63)}, {Math.floor(input.mouseY * 63)}) px
+          / ({Math.floor(input.mouseX * 255)}, {Math.floor(input.mouseY * 255)}) raw
           {input.mouseDown ? ' [DOWN]' : ''}
         </span>
         <span>Keys: [{[...input.keys].join(', ')}]</span>

@@ -4,9 +4,15 @@ import { OrthographicCamera } from '@react-three/drei'
 import * as THREE from 'three'
 import { VMState, MemoryLayout, DEFAULT_LAYOUT, INSTRUCTION_HUES } from '../brainfuck/types'
 
+interface SelectionRange {
+  start: number
+  end: number
+}
+
 interface VisualizerProps {
   vm: VMState
   layout: MemoryLayout
+  editorSelections?: SelectionRange[]
 }
 
 // Convert HSL to RGB
@@ -38,8 +44,14 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   ]
 }
 
+// Check if index is within any selection range
+function isInSelection(index: number, selections?: SelectionRange[]): boolean {
+  if (!selections || selections.length === 0) return false
+  return selections.some(sel => index >= sel.start && index < sel.end)
+}
+
 // Code visualization region
-function CodeRegion({ vm, layout }: { vm: VMState; layout: MemoryLayout }) {
+function CodeRegion({ vm, layout, editorSelections }: { vm: VMState; layout: MemoryLayout; editorSelections?: SelectionRange[] }) {
   const meshRef = useRef<THREE.InstancedMesh>(null)
   const colorArray = useRef<Float32Array | null>(null)
   const cols = 64
@@ -79,17 +91,43 @@ function CodeRegion({ vm, layout }: { vm: VMState; layout: MemoryLayout }) {
     for (let i = 0; i < count; i++) {
       const char = vm.code[i] || ''
       const isCurrentInstruction = i === vm.instructionPointer
+      const isSelected = isInSelection(i, editorSelections)
 
       let r = 0.1, g = 0.1, b = 0.1
 
       if (char && INSTRUCTION_HUES[char] !== undefined) {
         const hue = INSTRUCTION_HUES[char]
-        const saturation = isCurrentInstruction ? 100 : 70
-        const lightness = isCurrentInstruction ? 70 : 40
+        let saturation = isCurrentInstruction ? 100 : 70
+        let lightness = isCurrentInstruction ? 70 : 40
+
+        // Highlight selected characters with cyan tint
+        if (isSelected && !isCurrentInstruction) {
+          saturation = 90
+          lightness = 60
+        }
+
         ;[r, g, b] = hslToRgb(hue, saturation, lightness)
+
+        // Add selection indicator (cyan border effect via brightness boost)
+        if (isSelected) {
+          r = Math.min(1, r + 0.2)
+          g = Math.min(1, g + 0.3)
+          b = Math.min(1, b + 0.4)
+        }
       } else if (char && char.trim()) {
-        // Comment character - dim gray
-        r = g = b = 0.2
+        // Comment character - dim gray, or highlighted if selected
+        if (isSelected) {
+          r = 0.3
+          g = 0.5
+          b = 0.6
+        } else {
+          r = g = b = 0.2
+        }
+      } else if (isSelected) {
+        // Empty/whitespace but selected
+        r = 0.2
+        g = 0.3
+        b = 0.4
       }
 
       colors[i * 3] = r
@@ -307,12 +345,12 @@ function Labels() {
   )
 }
 
-function Scene({ vm, layout }: VisualizerProps) {
+function Scene({ vm, layout, editorSelections }: VisualizerProps) {
   return (
     <>
       <OrthographicCamera makeDefault position={[0, 0, 10]} zoom={30} />
       <color attach="background" args={['#0a0a15']} />
-      <CodeRegion vm={vm} layout={layout} />
+      <CodeRegion vm={vm} layout={layout} editorSelections={editorSelections} />
       <DataTapeRegion vm={vm} layout={layout} />
       <ScreenRegion vm={vm} layout={layout} />
       <InputRegion vm={vm} layout={layout} />
@@ -321,7 +359,7 @@ function Scene({ vm, layout }: VisualizerProps) {
   )
 }
 
-export default function Visualizer({ vm, layout = DEFAULT_LAYOUT }: VisualizerProps) {
+export default function Visualizer({ vm, layout = DEFAULT_LAYOUT, editorSelections }: VisualizerProps) {
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{
@@ -342,7 +380,7 @@ export default function Visualizer({ vm, layout = DEFAULT_LAYOUT }: VisualizerPr
       </div>
       <div style={{ flex: 1 }}>
         <Canvas>
-          <Scene vm={vm} layout={layout} />
+          <Scene vm={vm} layout={layout} editorSelections={editorSelections} />
         </Canvas>
       </div>
       <div style={{

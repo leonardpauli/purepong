@@ -7,6 +7,8 @@ interface EditorProps {
   onChange: (code: string) => void
   instructionPointer: number
   running: boolean
+  onSelectionChange?: (ranges: Array<{ start: number; end: number }>) => void
+  moveCursorOnStep?: boolean
 }
 
 // Sample Brainfuck programs
@@ -33,12 +35,22 @@ export const SAMPLE_PROGRAMS = {
 `,
 }
 
-export default function Editor({ code, onChange, instructionPointer, running }: EditorProps) {
+export default function Editor({
+  code,
+  onChange,
+  instructionPointer,
+  running,
+  onSelectionChange,
+  moveCursorOnStep = true
+}: EditorProps) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
+  const monacoRef = useRef<typeof import('monaco-editor') | null>(null)
   const decorationsRef = useRef<editor.IEditorDecorationsCollection | null>(null)
+  const lastInstructionPointerRef = useRef<number>(-1)
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor
+    monacoRef.current = monaco
 
     // Register Brainfuck language
     monaco.languages.register({ id: 'brainfuck' })
@@ -79,9 +91,185 @@ export default function Editor({ code, onChange, instructionPointer, running }: 
     })
 
     monaco.editor.setTheme('brainfuck-dark')
+
+    // Register completion provider for BF snippets
+    monaco.languages.registerCompletionItemProvider('brainfuck', {
+      provideCompletionItems: (model: import('monaco-editor').editor.ITextModel, position: import('monaco-editor').Position) => {
+        const word = model.getWordUntilPosition(position)
+        const range = {
+          startLineNumber: position.lineNumber,
+          endLineNumber: position.lineNumber,
+          startColumn: word.startColumn,
+          endColumn: word.endColumn,
+        }
+
+        const suggestions: import('monaco-editor').languages.CompletionItem[] = [
+          {
+            label: 'hello',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+.>++.',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Print "Hello World!"',
+            range,
+          },
+          {
+            label: 'loop',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[${1:body}]',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Loop while current cell is non-zero',
+            range,
+          },
+          {
+            label: 'clear',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[-]',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Set current cell to zero',
+            range,
+          },
+          {
+            label: 'move',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[->+<]',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Move current cell value to next cell (destructive)',
+            range,
+          },
+          {
+            label: 'copy',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[->+>+<<]>>[-<<+>>]',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Copy current cell to next cell using temp cell',
+            range,
+          },
+          {
+            label: 'add',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[->+<]',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Add current cell to next cell',
+            range,
+          },
+          {
+            label: 'sub',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[->-<]',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Subtract current cell from next cell',
+            range,
+          },
+          {
+            label: 'mul10',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[->++++++++++<]',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Multiply current cell by 10 into next cell',
+            range,
+          },
+          {
+            label: 'input',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: ',',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Read input into current cell',
+            range,
+          },
+          {
+            label: 'output',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '.',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Output current cell as ASCII character',
+            range,
+          },
+          {
+            label: 'dup',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[->+>+<<]',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Duplicate current cell to next two cells',
+            range,
+          },
+          {
+            label: 'swap',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[->+<]>[-<+>]<',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Swap current cell with next cell',
+            range,
+          },
+          {
+            label: 'if',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[[-]${1:body}]',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Execute body if current cell is non-zero (destructive)',
+            range,
+          },
+          {
+            label: 'print',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '>+++++++++[<++++++++>-]<.',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Print newline character',
+            range,
+          },
+          {
+            label: 'set',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '[-]${1:++++++++++++}',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Clear cell and set to specific value',
+            range,
+          },
+          {
+            label: 'right',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '>>>>>>>>',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Move 8 cells right',
+            range,
+          },
+          {
+            label: 'left',
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: '<<<<<<<<',
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            documentation: 'Move 8 cells left',
+            range,
+          },
+        ]
+
+        return { suggestions }
+      }
+    })
+
+    // Selection change listener for reverse sync
+    editor.onDidChangeCursorSelection(() => {
+      if (!onSelectionChange) return
+
+      const model = editor.getModel()
+      if (!model) return
+
+      const ranges: Array<{ start: number; end: number }> = []
+
+      // Get all selections (supports multi-cursor)
+      const selections = editor.getSelections()
+      if (selections) {
+        for (const sel of selections) {
+          const startOffset = model.getOffsetAt(sel.getStartPosition())
+          const endOffset = model.getOffsetAt(sel.getEndPosition())
+          ranges.push({ start: startOffset, end: endOffset })
+        }
+      }
+
+      onSelectionChange(ranges)
+    })
   }
 
-  // Highlight current instruction
+  // Highlight current instruction and optionally move cursor
   useEffect(() => {
     if (!editorRef.current || instructionPointer < 0) return
 
@@ -89,22 +277,10 @@ export default function Editor({ code, onChange, instructionPointer, running }: 
     const model = editor.getModel()
     if (!model) return
 
-    // Find position in text (accounting for non-instruction characters)
-    let charIndex = 0
-    let instrCount = 0
     const text = model.getValue()
 
-    while (charIndex < text.length && instrCount < instructionPointer) {
-      if ('><+-.,[]'.includes(text[charIndex])) {
-        instrCount++
-      }
-      charIndex++
-    }
-
-    // Skip non-instructions to find the actual instruction
-    while (charIndex < text.length && !'><+-.,[]'.includes(text[charIndex])) {
-      charIndex++
-    }
+    // instructionPointer is character-based, use it directly
+    const charIndex = instructionPointer
 
     if (charIndex < text.length) {
       const pos = model.getPositionAt(charIndex)
@@ -129,12 +305,19 @@ export default function Editor({ code, onChange, instructionPointer, running }: 
         },
       ])
 
-      // Scroll to position if running
-      if (running) {
+      // Move cursor to current instruction on step (when not running continuously)
+      const didStep = !running && lastInstructionPointerRef.current !== instructionPointer
+      if (moveCursorOnStep && didStep) {
+        editor.setPosition(pos)
+        editor.revealPositionInCenter(pos)
+      } else if (running) {
+        // Just scroll to position when running continuously
         editor.revealPositionInCenter(pos)
       }
+
+      lastInstructionPointerRef.current = instructionPointer
     }
-  }, [instructionPointer, running])
+  }, [instructionPointer, running, moveCursorOnStep])
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
